@@ -7,9 +7,6 @@
 #include "Control_Loops.h"
 #include "Configurations.h"
 
-// How much the frequency increases per 20kHz PWM tick
-#define FREQ_STEP_PER_TICK  ((END_FREQ_HZ - START_FREQ_HZ) / (SWEEP_TIME_SEC * PWM_FREQ_HZ))
-
 typedef struct
 {
     IfxEgtm_Pwm pwm;
@@ -183,14 +180,16 @@ void startPWMinEGTM (void)
     MODULE_EGTM.CLS[0].CDTM.DTM[0].CH_CTRL2_SR.B.OC0_3_SR = 1;
 }
 
-/* This function update duty cycles */
-void updateEgtmAtom3phInvDuty (uint32 Duty_a, uint32 Duty_b, uint32 Duty_c)
+/* Update the duty cycles of all three phases, in percent [0..100].
+ * float32 on purpose: an integer percent would quantise the inverter output
+ * to 1 % of Vdc per step. */
+void updateEgtmAtom3phInvDuty (float32 Duty_a, float32 Duty_b, float32 Duty_c)
 {
     g_egtmAtom3phInv.dutyCycles[0] = Duty_a;
     g_egtmAtom3phInv.dutyCycles[1] = Duty_b;
     g_egtmAtom3phInv.dutyCycles[2] = Duty_c;
 
     /* Update duty of all configured channels to requested values immediately */
-    IfxEgtm_Pwm_updateChannelsDutyImmediate(&g_egtmAtom3phInv.pwm, (float32*) g_egtmAtom3phInv.dutyCycles);
+    IfxEgtm_Pwm_updateChannelsDutyImmediate(&g_egtmAtom3phInv.pwm, g_egtmAtom3phInv.dutyCycles);
 }
 

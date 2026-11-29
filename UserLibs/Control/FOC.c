@@ -1,12 +1,11 @@
 /**
- * \file foc.c
+ * \file FOC.c
  * \brief Torque-mode FOC implementation. No libm calls in the ISR path.
  *
  * All ISR-path math is single-precision float (TC4Dx FPU) plus one LUT.
  */
 
-#include "foc.h"
-#include "Control_Loops.h"
+#include "FOC.h"
 
 /*==============================================================================
  * sin/cos lookup table: 256 entries + linear interpolation
@@ -273,25 +272,19 @@ void Foc_init (void)
         sinLut[i] = initSin(TWO_PI * (float) i / (float) SINLUT_SIZE);
     }
 
-    float kp = 0.3;
-    float ki = 0.4;
-
-    FocPi_init(&g_foc.piD, kp, ki);
-    FocPi_init(&g_foc.piQ, kp, ki);
+    FocPi_init(&g_foc.piD, FOC_KP_DEFAULT, FOC_KI_DEFAULT);
+    FocPi_init(&g_foc.piQ, FOC_KP_DEFAULT, FOC_KI_DEFAULT);
 
     g_foc.idRef = 0.0f;
     g_foc.iqRef = 0.0f;
     g_foc.forcedAngleEn = false;
     g_foc.forcedAngleU32 = 0u;
 
-    DapTune_init(&DAP_IF);
-
     Foc_disable();
-    CTRL_S = initial;
 }
 
 /*------------------------------------------------------------------------*/
-/* Hooks used by encoder_calib alignment (see example_main.c)             */
+/* Set-points, gains, forced angle, enable/disable                        */
 /*------------------------------------------------------------------------*/
 
 void Foc_setForcedAngle (uint32_t angleU32)
@@ -311,9 +304,24 @@ void Foc_setCurrentSetpoints (float idRef, float iqRef)
     g_foc.iqRef = iqRef;
 }
 
+void Foc_setGains (float kpD, float kiD, float kpQ, float kiQ)
+{
+    g_foc.piD.kp = kpD;
+    g_foc.piD.ki = kiD;
+    g_foc.piQ.kp = kpQ;
+    g_foc.piQ.ki = kiQ;
+}
+
+void Foc_enable (void)
+{
+    FocPi_reset(&g_foc.piD);
+    FocPi_reset(&g_foc.piQ);
+    g_foc.mode = FOC_RUN;
+}
+
 void Foc_disable (void)
 {
-    CTRL_S = initial;
+    g_foc.mode = FOC_OFF;
     FocPi_reset(&g_foc.piD);
     FocPi_reset(&g_foc.piQ);
 }
@@ -324,7 +332,7 @@ void Foc_disable (void)
 
 void Foc_isrStep (float ia, float ib, float vdc, uint32_t thetaE, float omegaE, FocAbc *dutyOut)
 {
-    if (CTRL_S != running)
+    if (g_foc.mode != FOC_RUN)
     {
         dutyOut->a = 0.5f;
         dutyOut->b = 0.5f;
@@ -353,8 +361,8 @@ void Foc_isrStep (float ia, float ib, float vdc, uint32_t thetaE, float omegaE, 
 
     /* 4. PI current controllers -------------------------------------------*/
     FocDq vDq;
-    vDq.d = FocPi_update(&g_foc.piD, g_foc.idRef - iDq.d, PWM_Period);
-    vDq.q = FocPi_update(&g_foc.piQ, g_foc.iqRef - iDq.q, PWM_Period);
+    vDq.d = FocPi_update(&g_foc.piD, g_foc.idRef - iDq.d, PWM_PERIOD_F);
+    vDq.q = FocPi_update(&g_foc.piQ, g_foc.iqRef - iDq.q, PWM_PERIOD_F);
 
     /* 5. cross-coupling decoupling feedforward ----------------------------
      *   vd += -we*Lq*iq ; vq += we*(Ld*id + lambda_m)
@@ -371,8 +379,18 @@ void Foc_isrStep (float ia, float ib, float vdc, uint32_t thetaE, float omegaE, 
      * The duty computed now becomes voltage centred 1.5 periods after the
      * sample (0.5 Ts to shadow-load + 1.0 Ts averaging). Rotate the output
      * vector forward by we * 1.5 * Ts so it lands where the rotor WILL be.
-     * u32 conversion: dTheta[u32] = we * 1.5Ts / (2*pi) * 2^32.             */
-    float dThetaTurns = omegaE * (1.5f * PWM_Period) * (1.0f / 6.28318530718f);
+     * u32 conversion: dTheta[u32] = we * 1.5Ts / (2*pi) * 2^32.
+     * Clamped to +-1/4 turn so the float->int32 cast can never overflow
+     * (a garbage speed estimate must not produce undefined behaviour).     */
+    float dThetaTurns = omegaE * (1.5f * PWM_PERIOD_F) * (1.0f / TWO_PI);
+    if (dThetaTurns > 0.25f)
+    {
+        dThetaTurns = 0.25f;
+    }
+    if (dThetaTurns < -0.25f)
+    {
+        dThetaTurns = -0.25f;
+    }
     uint32_t thetaAdv = theta + (uint32_t) (int32_t) (dThetaTurns * 4294967296.0f);
 
     FocSinCos scOut = Foc_sinCosU32(thetaAdv);

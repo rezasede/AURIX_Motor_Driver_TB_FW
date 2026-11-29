@@ -16,8 +16,6 @@
 #include "Adc_MotorSense.h"
 #include "GPIO_LED_Button.h"
 #include "Control_Loops.h"      /* PWM_Period, g_foc, theta, speed, CTRL_S */
-#include "encoder_calib.h"
-#include <stdio.h>
 
 /* ------------------------------------------------------------------ */
 /* Local configuration                                                 */
@@ -32,24 +30,24 @@
 static IfxStm_CompareConfig s_stmCfg;
 static uint32               s_reloadTicks;
 static uint32               s_nextCmp;        /* next compare value (we own it) */
+#if !MON_USE_BINARY_BULK
 static MonitorData          s_monitorData;
 static char                 s_udpBuffer[UDP_BUF_SIZE];
 static uint32               s_msgCounter = 0u;
+#endif
 
 volatile uint32 g_monMissedTicks = 0u;        /* ISR overruns; must stay 0 */
 
 MonRing g_monRing;
 
-extern volatile Adc_PhaseCurrents g_currents;
-extern volatile Adc_PhaseVoltages g_voltages;
-
 /* ------------------------------------------------------------------ */
 /* Forward declarations                                                */
 /* ------------------------------------------------------------------ */
 static inline void Mon_push(const MonSample *s);
-static void        Mon_drainJson(uint32 maxSends);
 #if MON_USE_BINARY_BULK
 static void        Mon_sendOnePacketBinary(boolean flushPartial);
+#else
+static void        Mon_drainJson(uint32 maxSends);
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -69,21 +67,12 @@ IFX_INTERRUPT(stm2MonitorISR, 2, STM_MONITOR_ISR_PRIO)
     }
     IfxStm_updateCompare(MONITOR_STM, s_stmCfg.comparator, s_nextCmp);
 
-    /* ---- every tick: snapshot into ring ---- */
+    /* ---- every tick: snapshot into ring (fields from MON_SIGNAL_LIST) ---- */
     MonSample s;
-    s.t_us   = IfxStm_getMicrosecondsFromTicks(IfxStm_get(MONITOR_STM));
-    s.ia     = g_currents.ia;
-    s.ib     = g_currents.ib;
-    s.ic     = g_currents.ic;
-    s.va     = g_voltages.va;
-    s.vb     = g_voltages.vb;
-    s.vc     = g_voltages.vc;
-    s.vdc    = g_voltages.vdc;
-    s.id     = g_foc.iDq.d;
-    s.iq     = g_foc.iDq.q;
-    s.theta  = (float32)theta;
-    s.speed  = speed;
-    s.AUX1   = (float32)AUX1;
+    s.t_us   = (uint32)IfxStm_getMicrosecondsFromTicks(IfxStm_get(MONITOR_STM));
+#define AS_ASSIGN(name, src)  s.name = (float32)(src);
+    MON_SIGNAL_LIST(AS_ASSIGN)
+#undef AS_ASSIGN
     s.status = (uint32)CTRL_S;
     Mon_push(&s);
 
@@ -129,6 +118,7 @@ IFX_INTERRUPT(stm2MonitorISR, 2, STM_MONITOR_ISR_PRIO)
 /* ------------------------------------------------------------------ */
 /* JSON path: drain up to maxSends samples, one datagram each          */
 /* ------------------------------------------------------------------ */
+#if !MON_USE_BINARY_BULK
 static void Mon_drainJson(uint32 maxSends)
 {
     for (uint32 k = 0u; (k < maxSends) && (g_monRing.rd != g_monRing.wr); k++)
@@ -139,18 +129,9 @@ static void Mon_drainJson(uint32 maxSends)
         MonitorJson_reset(&s_monitorData, (float64)s->t_us * 1e-6);
 
         MonitorJson_add(&s_monitorData, "n",     (float32)(s_msgCounter++ & 0xFFFFFFu));
-        MonitorJson_add(&s_monitorData, "ia",    s->ia);
-        MonitorJson_add(&s_monitorData, "ib",    s->ib);
-        MonitorJson_add(&s_monitorData, "ic",    s->ic);
-        MonitorJson_add(&s_monitorData, "va",    s->va);
-        MonitorJson_add(&s_monitorData, "vb",    s->vb);
-        MonitorJson_add(&s_monitorData, "vc",    s->vc);
-        MonitorJson_add(&s_monitorData, "vdc",   s->vdc);
-        MonitorJson_add(&s_monitorData, "id",    s->id);
-        MonitorJson_add(&s_monitorData, "iq",    s->iq);
-        MonitorJson_add(&s_monitorData, "theta", s->theta);
-        MonitorJson_add(&s_monitorData, "speed", s->speed);
-        MonitorJson_add(&s_monitorData, "AUX1",  s->AUX1);
+#define AS_JSON(name, src)  MonitorJson_add(&s_monitorData, #name, s->name);
+        MON_SIGNAL_LIST(AS_JSON)
+#undef AS_JSON
         MonitorJson_add(&s_monitorData, "status",(float32)s->status);
 
         uint32 len = MonitorJson_build(&s_monitorData, s_udpBuffer, sizeof(s_udpBuffer));
@@ -160,6 +141,7 @@ static void Mon_drainJson(uint32 maxSends)
         }
     }
 }
+#endif /* !MON_USE_BINARY_BULK */
 
 /* ------------------------------------------------------------------ */
 /* Binary bulk path: at most ONE packet per call                       */

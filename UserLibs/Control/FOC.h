@@ -1,10 +1,10 @@
 /**
- * \file foc.h
+ * \file FOC.h
  * \brief Torque-mode FOC for PMSM on AURIX TC4Dx.
  *
  * Layer stack:
  *
- *   ADC ISR (100 kHz, PWM-centre synchronised)
+ *   eGTM ATOM period ISR (PWM_FREQUENCY, CPU0) -> mainSWLoop()
  *      |-- Foc_isrStep()            <-- everything happens here
  *             |-- Clarke / Park     (foc_transforms)
  *             |-- PI d / PI q       (FocPi)
@@ -15,8 +15,9 @@
  * Angle convention: uint32_t, one ELECTRICAL revolution = 2^32.
  * This matches encoder_calib's fixed-point angle so no conversion is needed.
  *
- * Provides the three hooks encoder_calib/example_main expect:
- *   Foc_setForcedAngle(), Foc_disableForcedAngle(), Foc_setCurrentSetpoints().
+ * The controller only runs while enabled (Foc_enable()); otherwise
+ * Foc_isrStep() outputs the zero vector (all duties 0.5) and holds the
+ * integrators at zero. The drive state machine lives in Control_Loops.c.
  */
 
 #ifndef FOC_H
@@ -25,7 +26,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "Configurations.h"
-#include "dap_tune.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,9 +42,10 @@ extern "C" {
 /* Current sensing: TLE4972 S6, differential */
 #define FOC_I_MAX_A         (30.0f)              /* sensor range / trip level */
 
-/* Current-loop bandwidth: f_c = Kp/(2*pi*L). With Td ~ 18.5 us total delay,
- * 60 deg phase margin gives ~4.5 kHz. */
-#define FOC_FC_HZ           (4500.0f)
+/* Default PI gains (both axes), overridable live from OneEye (dap_tune).
+ * Reference: f_c = Kp/(2*pi*L);  pole/zero cancellation -> Ki = Kp*R/L.    */
+#define FOC_KP_DEFAULT      (0.3f)               /* [V/A]                     */
+#define FOC_KI_DEFAULT      (0.4f)               /* [V/(A*s)]                 */
 
 #define TWO_PI  6.28318530717959f
 
@@ -124,12 +125,14 @@ bool Foc_limitVoltage (FocDq *v, float vmax);
 
 typedef enum
 {
-    FOC_OFF = 0, /* PWM off / all duties 0.5, integrators reset         */
-    FOC_RUN /* closed-loop current control                         */
+    FOC_OFF = 0, /* zero vector (all duties 0.5), integrators held at 0 */
+    FOC_RUN      /* closed-loop current control                         */
 } FocMode;
 
 typedef struct
 {
+    volatile FocMode mode;
+
     /* setpoints (written by main / calib layer, read by ISR) */
     volatile float idRef;
     volatile float iqRef;
@@ -169,13 +172,16 @@ void Foc_init (void);
  */
 void Foc_isrStep (float ia, float ib, float vdc, uint32_t thetaE, float omegaE, FocAbc *dutyOut);
 
-/* --- hooks expected by encoder_calib / example_main --------------------- */
+/* --- set-points / forced angle ------------------------------------------ */
 void Foc_setForcedAngle (uint32_t angleU32);
 void Foc_disableForcedAngle (void);
 void Foc_setCurrentSetpoints (float idRef, float iqRef);
 
-void Foc_enable (void); /* FOC_RUN  */
-void Foc_disable (void); /* FOC_OFF  */
+/** Update PI gains without touching the integrator state (bumpless). */
+void Foc_setGains (float kpD, float kiD, float kpQ, float kiQ);
+
+void Foc_enable (void);  /* -> FOC_RUN, integrators start from 0          */
+void Foc_disable (void); /* -> FOC_OFF, integrators reset                 */
 
 #ifdef __cplusplus
 }

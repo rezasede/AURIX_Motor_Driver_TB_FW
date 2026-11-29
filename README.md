@@ -221,27 +221,32 @@ Key implementation details (`UserLibs/Control/FOC.c`):
 
 ## Drive state machine
 
-`mainSWLoop()` runs in the 40 kHz PWM ISR on CPU0. A software over-current guard (|ia|, |ib|, |ic| > 30 A)
-runs *before* the state machine on every cycle and forces the `protection` state.
+`mainSWLoop()` runs in the 40 kHz PWM ISR on CPU0. It first takes a coherent snapshot of ia/ib/Vdc, then a
+software over-current guard (|ia|, |ib|, |ic| > 30 A, ic = −(ia+ib)) runs *before* the state machine on every
+cycle, disables the FOC, drives the PWM to the stop state (all duties 0) and latches `protection`.
+
+Button transitions require a continuous press, and the button must be released before it can trigger the next
+transition — one long press can never chain stop → start.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> initial : Foc_init()
+    [*] --> initial : Foc_init() + Control_init()
 
     initial --> waitZ : button held\n(> 15000 cycles ≈ 375 ms)
-    waitZ --> running : encoder Z pulse seen\n(angle anchored), id* = iq* = 0
-    running --> initial : button held\n(> 1000 cycles ≈ 25 ms)\nduties → 0
+    waitZ --> running : encoder Z pulse seen\n(angle anchored), id* = iq* = 0,\nFoc_enable()
+    waitZ --> initial : button held (≈ 25 ms)\nabort
+    running --> initial : button held\n(> 1000 cycles ≈ 25 ms)\nFoc_disable(), duties → 0
 
     initial --> protection : |i| > 30 A
     waitZ --> protection : |i| > 30 A
     running --> protection : |i| > 30 A
 
-    protection --> protection : FOC disabled (latched)
+    protection --> protection : FOC disabled, duties → 0 (latched)
     error --> error : FOC disabled
 
     state running {
         [*] --> tune
-        tune : DapTune_read() → new id*/iq*, Kp/Ki
+        tune : DapTune_read() → new id*/iq*, Kp/Ki (bumpless)
         tune --> angle
         angle : θe, ωe from encoder
         angle --> foc

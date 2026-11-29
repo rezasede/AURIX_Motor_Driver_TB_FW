@@ -11,7 +11,7 @@ import socket, struct, json, time
 # ---------------- config ----------------
 RX_PORT   = 9870                 # port the MCU sends to
 PJ_ADDR   = ("127.0.0.1", 5000)  # PlotJuggler UDP server (json)
-DECIM     = 10                   # forward every Nth sample (20kHz/10 = 2kHz live)
+DECIM     = 10                   # forward every Nth sample (40kHz/10 = 4kHz live)
 LOG_CSV   = False                # True -> log.csv at full rate
 REPORT_S  = 1.0                  # stats interval [s]
 

@@ -224,12 +224,9 @@ static uint16 Eth_Core2_ipv4Checksum (const uint8 *data, uint16 len)
  */
 static void Eth_Core2_processRxFrames (void)
 {
-
-    if (g_udpRxCallback == NULL)
-    {
-        return;
-    }
-
+    /* Always walk the ring, even without a callback: every received frame
+     * (the PC's broadcasts, ARP, ...) must be handed back to the DMA, or the
+     * RX ring stays full forever. */
     volatile IfxGeth_RxDescr *rxDesc;
 
     rxDesc = IfxGeth_Eth_getActualRxDescriptor(&g_eth, IfxGeth_RxDmaChannel_0);

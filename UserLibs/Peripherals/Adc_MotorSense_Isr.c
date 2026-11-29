@@ -21,7 +21,7 @@
  *
  * Debug GPIO usage:
  *   P33_9 toggles on every ISR entry — measure on oscilloscope to verify:
- *     - Period matches PWM period (5 µs at 200 kHz)
+ *     - Period matches PWM period (25 µs at 40 kHz)
  *     - Jitter is sub-100 ns (confirms HW trigger, not SW)
  *     - Pulse width indicates ISR execution time
  */

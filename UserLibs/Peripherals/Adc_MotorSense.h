@@ -39,7 +39,8 @@
  *   Each core has 5 channels. Worst-case last channel hold time:
  *   4 × tconv = 4 × 200 ns = 800 ns  <<  3 µs  ✓
  *
- * Timing budget at 200 kHz PWM (T = 5 µs, valid window ≈ 2.5 µs):
+ * Timing budget, worst case 200 kHz PWM (T = 5 µs, valid window ≈ 2.5 µs);
+ * the drive currently runs at PWM_FREQUENCY = 40 kHz, so there is ample margin:
  *   tmstc (sampling)          100 ns
  *   Hold + convert (5 ch/core) 5 × 200 ns = 1000 ns  (both cores parallel)
  *   DMA transfers              10 × ~20 ns ≈  200 ns
@@ -167,10 +168,10 @@
 
 /*══════════════════════════════════════════════════════════════════════════
  * RESULT REGISTER EXTRACTION
- *   TMADC 32-bit result register layout:
- *     Bit 19:     VF  — Valid Flag (1 = conversion complete, result valid)
- *     Bits[15:4]: 12-bit unsigned conversion result (0..4095)
- *     Other bits: reserved / status
+ *   TMADC 32-bit result word, as extracted by the macros below:
+ *     Bits[11:0]:  12-bit unsigned conversion result (0..4095)
+ *     Bits[19:16]: channel number
+ *     Bit 31:      TRE flag (checked in the ISR)
  *══════════════════════════════════════════════════════════════════════════*/
 #define ADC_GET_RESULT(word)  ((word) & 0x0FFFU)                 /* bits [11:0] */
 #define ADC_GET_CHNR(word)    (((word) >> 16U) & 0x000FU)        /* bits [19:16] */

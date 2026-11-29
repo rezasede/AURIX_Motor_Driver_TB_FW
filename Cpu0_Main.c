@@ -28,39 +28,16 @@
 #include "Ifx_Cfg.h"
 #include "IfxCpu.h"
 #include "IfxWtu.h"
-#include "Bsp.h"
-#include "IfxApApu.h"
-#include "IfxPort.h"
-
-#include "IfxApProt.h"
-#include "IfxAsclin_reg.h"
-
-#include "EGTM_ATOM_3_Phase_Inverter_PWM.h"
-#include "ASCLIN_UART.h"
-
-#include "GPIO_LED_Button.h"
-#include "Adc_MotorSense.h"
-
-#include "ASCLIN_UART.h"
-#include "UserFunctions.h"
-#include "Egtm/Std/IfxEgtm_Atom.h"
-#include "Math.h"
-#include "pin.h"
-
-#include "Pms/Std/IfxPmsEvr.h"
-#include "Vmt/Std/IfxVmt.h"
-#include "Geth/Std/IfxGeth.h"
-#include "pdl/ifx_hsphy.h"
-#include "pdl/ifx_hsphy.h"
-#include "phy/dp83825i.h"
-
-#include "EthernetLib.h"
-
-#include "encoder_egtm.h"
-#include "encoder_calib.h"
 
 #include "Configurations.h"
+#include "EGTM_ATOM_3_Phase_Inverter_PWM.h"
+#include "Adc_MotorSense.h"
+#include "GPIO_LED_Button.h"
+#include "EthernetLib.h"
+#include "encoder_egtm.h"
+#include "encoder_calib.h"
 #include "FOC.h"
+#include "Control_Loops.h"
 
 IFX_ALIGN(4) IfxCpu_syncEvent g_cpuSyncEvent = 0;
 volatile boolean g_cpu0InitDone = FALSE;
@@ -90,16 +67,18 @@ void core0_main (void)
 
     Encoder_Egtm_init();            // hardware counting starts
 
-    if (ENC_CAL)
-        calibrationProcess();
-    else
-        EncoderCalib_setData(&default_cal);
+#if ENC_CAL
+    calibrationProcess();           // bench only: DC alignment, read the result in the debugger
+#else
+    EncoderCalib_setData(&default_cal);
+#endif
 
-    Foc_init();
+    Foc_init();                     // FOC tables + default gains (controller off)
+    Control_init();                 // OneEye tuning defaults, state machine -> initial
 
+    /* Everything else runs in the 40 kHz PWM ISR (mainSWLoop) */
     while (1)
     {
-
     }
 }
 

@@ -1,10 +1,10 @@
 /**
  * \file Stm_Monitor.h
- * \brief STM periodic timer on CPU2, period = PWM period (50 us):
+ * \brief STM periodic timer on CPU2, period = PWM period (25 us @ 40 kHz):
  *          every tick : sample motor signals -> ring buffer
- *                       drain <=2 samples -> JSON UDP (lossless, <=1ms latency)
+ *                       send <=1 UDP packet (binary bulk, or JSON)
  *          every 1 ms : Ethernet service
- *        Loss detection: "n" counter in JSON + g_monRing.overrun on MCU.
+ *        Loss detection: packet seq / "n" counter + g_monRing.overrun on MCU.
  */
 #ifndef STM_MONITOR_H_
 #define STM_MONITOR_H_
@@ -30,7 +30,9 @@
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
 /* ------------------------------------------------------------------ */
-/* THE ONE LIST. Add/remove signals ONLY here. Order matters. */
+/* THE ONE LIST. Add/remove signals ONLY here (and in bridge.py NAMES, same
+ * order). The sample struct, the ISR snapshot and the JSON keys are all
+ * generated from it. */
 #define MON_SIGNAL_LIST(X)   \
     X(ia,    g_currents.ia)  \
     X(ib,    g_currents.ib)  \
@@ -60,8 +62,6 @@ typedef struct
 #define MON_NUM_FLOATS  (0 MON_SIGNAL_LIST(AS_COUNT))
 
 _Static_assert(sizeof(MonSample) == (MON_NUM_FLOATS + 2u) * 4u,"padding crept in - only float32/uint32 allowed");
-
-#define SAMPLES_PER_PKT  ((1472u - 12u) / sizeof(MonSample))   /* auto MTU fit */
 
 typedef struct
 {

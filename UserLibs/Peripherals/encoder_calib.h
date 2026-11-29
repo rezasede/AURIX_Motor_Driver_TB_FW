@@ -64,7 +64,14 @@ extern const EncoderCalibration default_cal; // Declaration only
  * i.e. your current-loop / control task)
  *============================================================================*/
 
+/** \brief Electrical speed [rad/s], averaged over SPD_WIN control periods.
+ *         Uses the angle stored by the last EncoderCalib_getElecAngle(). */
 float EncoderCalib_getElecSpeedFiltered (float periodSeconds);
+
+/** \brief Fill the speed window with the current angle (call right after
+ *         EncoderCalib_getElecAngle() when (re)starting the drive), so the
+ *         first filtered speed is 0 instead of a jump from stale history. */
+void EncoderCalib_resetSpeedFilter (void);
 
 /**
  * \brief Install calibration data (typically loaded from DFLASH at boot).

@@ -28,30 +28,29 @@ const EncoderCalibration default_cal = {.magic = 1162040881,   // 1162040881 (AS
         };
 
 /*==============================================================================
- * Calibration Process
+ * Calibration Process (ENC_CAL = 1, bench use only)
+ *
+ * WARNING: the alignment drives phase U at up to ENC_ALIGN_DUTY_PCT with V/W
+ * low: an open-loop DC current of about duty*Vdc / (1.5*Rs) flows through the
+ * windings (e.g. 24 V, 0.25 ohm, 100 % -> 64 A). Only run it from a
+ * current-limited supply, or lower ENC_ALIGN_DUTY_PCT.
  *============================================================================*/
 
-/*
- *
- *
- *
- *  */
-static volatile EncoderAlignState alignState = ENC_ALIGN_IDLE; /* ISR->main */
+#ifndef ENC_ALIGN_DUTY_PCT
+#define ENC_ALIGN_DUTY_PCT   (100.0f)   /* [%] final phase-U duty of the ramp */
+#endif
+
+static volatile EncoderAlignState alignState = ENC_ALIGN_IDLE; /* for the debugger */
 
 static void alignApplyVector (float duty)
 {
-    updateEgtmAtom3phInvDuty((uint32_t) duty, 0, 0);
+    updateEgtmAtom3phInvDuty(duty, 0.0f, 0.0f);
 }
 
 static void alignReleaseVector (void)
 {
-    updateEgtmAtom3phInvDuty(0, 0, 0);
+    updateEgtmAtom3phInvDuty(0.0f, 0.0f, 0.0f);
 }
-
-volatile int32_t dZlog[32];
-volatile uint32_t dZn = 0;
-int32_t last = 0;
-bool have = false;
 
 void calibrationProcess (void)
 {
@@ -63,7 +62,7 @@ void calibrationProcess (void)
 
     while (1)
     {
-        alignState = EncoderCalib_alignmentTask(0.001);
+        alignState = EncoderCalib_alignmentTask(0.001f);
 
         if (alignState == ENC_ALIGN_DONE)
         {
@@ -154,15 +153,25 @@ static void computeK (uint8_t polePairs)
  * Public API — data handling
  *============================================================================*/
 
+/* Moving-window speed estimate: angle delta over the last SPD_WIN calls */
+static uint32_t spdHist[SPD_WIN];
+static uint32_t spdIdx = 0u;
+
+void EncoderCalib_resetSpeedFilter (void)
+{
+    for (uint32_t i = 0u; i < SPD_WIN; i++)
+    {
+        spdHist[i] = s.lastElecAngle;
+    }
+    spdIdx = 0u;
+}
+
 float EncoderCalib_getElecSpeedFiltered (float periodSeconds)
 {
-    static uint32_t hist[SPD_WIN];
-    static uint8_t idx = 0;
-
     uint32_t now = s.lastElecAngle; /* set by getElecAngle() */
-    int32_t d = (int32_t) (now - hist[idx]); /* delta over SPD_WIN samples */
-    hist[idx] = now;
-    idx = (idx + 1u) % SPD_WIN;
+    int32_t d = (int32_t) (now - spdHist[spdIdx]); /* delta over SPD_WIN samples */
+    spdHist[spdIdx] = now;
+    spdIdx = (spdIdx + 1u) % SPD_WIN;
 
     return (float) d * 1.46291808e-9f /* 2*pi / 2^32 */
     / ((float) SPD_WIN * periodSeconds);
@@ -197,6 +206,15 @@ void EncoderCalib_getData (EncoderCalibration *cal)
 
 bool EncoderCalib_service (void)
 {
+    /* While the alignment runs, its task owns the encoder Z latch (it polls
+     * Encoder_Egtm_service() itself). Consuming the Z event here, from the
+     * faster PWM ISR, would starve the alignment and anchor to a half-built
+     * calibration. */
+    if ((s.astate == ENC_ALIGN_RAMP) || (s.astate == ENC_ALIGN_SETTLE) || (s.astate == ENC_ALIGN_CAPTURE))
+    {
+        return false;
+    }
+
     bool newZ = Encoder_Egtm_service();
 
     if (newZ && s.calValid)
@@ -255,10 +273,7 @@ float EncoderCalib_getElecSpeed (float periodSeconds)
 
 bool EncoderZanchorStatus (void)
 {
-    if (s.zAnchored)
-        return true;
-    else
-        return false;
+    return s.zAnchored;
 }
 
 /*==============================================================================
@@ -297,13 +312,13 @@ EncoderAlignState EncoderCalib_alignmentTask (float periodSeconds)
                 s.astate = ENC_ALIGN_SETTLE;
                 s.at = 0.0f;
             }
-            s.acfg.applyVector(r * 100.0); /* forced theta_e = 0          */
+            s.acfg.applyVector(r * ENC_ALIGN_DUTY_PCT); /* forced theta_e = 0 */
             break;
         }
 
         case ENC_ALIGN_SETTLE :
         {
-            s.acfg.applyVector(100.0);
+            s.acfg.applyVector(ENC_ALIGN_DUTY_PCT);
             float w = Encoder_Egtm_updateSpeed(periodSeconds); /* mech rad/s    */
             if ((w > -s.acfg.standstillRadS) && (w < s.acfg.standstillRadS))
             {

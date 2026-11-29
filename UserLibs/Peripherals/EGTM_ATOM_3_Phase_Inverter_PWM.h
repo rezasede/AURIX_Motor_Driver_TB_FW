@@ -18,7 +18,7 @@
 #define PHASE_W_DUTY            (0.0f)
 
 void initEgtmAtom3phInv (void);
-void updateEgtmAtom3phInvDuty (uint32 Duty_a, uint32 Duty_b, uint32 Duty_c);
+void updateEgtmAtom3phInvDuty (float32 Duty_a, float32 Duty_b, float32 Duty_c); /* [%] 0..100 */
 void startPWMinEGTM (void);
 
 #endif

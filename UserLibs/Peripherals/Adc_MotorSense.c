@@ -326,6 +326,7 @@ static void prv_connectEgtmTrigger (void)
     ADC_EGTM_TRIG_CHANNEL,
     ADC_EGTM_TRIG_SIGNAL);
     IFX_ASSERT(IFX_VERBOSE_LEVEL_ERROR, ok == TRUE);
+    (void) ok; /* IFX_ASSERT compiles to nothing in release builds */
 }
 
 /*══════════════════════════════════════════════════════════════════════════
@@ -347,7 +348,7 @@ void Adc_MotorSense_init (void)
      * any individual channel.
      *
      * Even a 1-clock delay on one channel relative to the others would
-     * corrupt the differential subtraction at 200 kHz signal rates.
+     * corrupt the differential subtraction of the P/N sensor outputs.
      *────────────────────────────────────────────────────────────────────*/
     MODULE_ADC.TMADC[0].CH[ADC_CH_IA_P].CFG.B.HWTRDLYEN = 0;
     MODULE_ADC.TMADC[0].CH[ADC_CH_IA_N].CFG.B.HWTRDLYEN = 0;
@@ -406,8 +407,7 @@ void Adc_MotorSense_allIsr (void)
 
     /*─────────────────────────────────────────────────────────────────────
      * RESULT EXTRACTION
-     *   32-bit DMA word format: bits[15:4] = 12-bit result, bit[19] = VF
-     *   ADC_GET_RESULT shifts and masks to give unsigned 12-bit [0..4095]
+     *   ADC_GET_RESULT masks bits[11:0] -> unsigned 12-bit [0..4095]
      *────────────────────────────────────────────────────────────────────*/
     const uint16 ia_p = (uint16) ADC_GET_RESULT(g_dmaAll[ADC_DMA_IDX_IA_P]);
     const uint16 ia_n = (uint16) ADC_GET_RESULT(g_dmaAll[ADC_DMA_IDX_IA_N]);
@@ -439,10 +439,11 @@ void Adc_MotorSense_allIsr (void)
     const sint16 diff_b = (sint16) ib_p - (sint16) ib_n;
     const sint16 diff_c = (sint16) ic_p - (sint16) ic_n;
 
-    /*─── Scale to Amperes ───*/
-    g_currents.ia = 0.04540246 * diff_a - 1.074525;
-    g_currents.ib = 0.04535147 * diff_b - 0.9750567;
-    g_currents.ic = 0.04672889 * diff_c - 0.6619926;
+    /*─── Scale to Amperes (bench-calibrated gain/offset per phase) ───
+     * float literals on purpose: unsuffixed constants force double math. */
+    g_currents.ia = 0.04540246f * (float32) diff_a - 1.074525f;
+    g_currents.ib = 0.04535147f * (float32) diff_b - 0.9750567f;
+    g_currents.ic = 0.04672889f * (float32) diff_c - 0.6619926f;
 
     /*─────────────────────────────────────────────────────────────────────
      * KIRCHHOFF CHECK: ia + ib + ic ≈ 0 for a balanced 3-phase load.
@@ -452,16 +453,12 @@ void Adc_MotorSense_allIsr (void)
     g_currents.kirchhoff_err = g_currents.ia + g_currents.ib + g_currents.ic;
 
     /*─── Scale voltages ───*/
-    g_voltages.va = 0.01524064 * va_raw - 0.02286095;
-    g_voltages.vb = 0.01524064 * vb_raw - 0.02286095;
-    g_voltages.vc = 0.01524064 * vc_raw - 0.02286095;
-    g_voltages.vdc = 0.01524064 * vdc_raw - 0.02286095;
+    g_voltages.va = 0.01524064f * (float32) va_raw - 0.02286095f;
+    g_voltages.vb = 0.01524064f * (float32) vb_raw - 0.02286095f;
+    g_voltages.vc = 0.01524064f * (float32) vc_raw - 0.02286095f;
+    g_voltages.vdc = 0.01524064f * (float32) vdc_raw - 0.02286095f;
 
-    /*─────────────────────────────────────────────────────────────────────
-     * SIGNAL APPLICATION LAYER
-     * Set flag AFTER all data is written to avoid partial-read race.
-     * Application on CPU2 must treat this as a release fence.
-     *────────────────────────────────────────────────────────────────────*/
+    /* Data-ready flag, set AFTER all results are written. */
     g_allReady = TRUE;
 
     /*─────────────────────────────────────────────────────────────────────

@@ -1,19 +1,14 @@
 /**
  * \file Cpu2_Main.c
- * \brief Core 2 - Ethernet + OneEye BB protocol over UDP
+ * \brief Core 2 - UART + Ethernet telemetry (STM-driven monitor, UDP)
  */
 #include "Ifx_Types.h"
 #include "Ifx_Cfg.h"
 #include "IfxCpu.h"
 #include "IfxWtu.h"
 
-#include "Adc_MotorSense.h"
 #include "ASCLIN_UART.h"
-#include "UserFunctions.h"
-#include <math.h>
 #include "Eth_Core.h"
-
-#include "Monitor_Json.h"
 #include "Stm_Monitor.h"
 #include "GPIO_LED_Button.h"
 
@@ -33,16 +28,12 @@ void core2_main (void)
 
     /*=== Initialize Ethernet ===*/
     Eth_Core2_Config ethCfg;
-    Eth_Core2_getDefaultConfig(&ethCfg);    // IP: 192.168.178.100 // Port:9870
+    Eth_Core2_getDefaultConfig(&ethCfg);    // MCU 192.168.178.10 -> PC 192.168.178.100, UDP 9870
 
     if (Eth_Core2_init(&ethCfg) == FALSE)
     {
         sendUART("ETH FAIL\r\n", 10);
     }
-
-    __mfcr(CPU_FCX); /* free CSA list head  (0xFE38) */
-    __mfcr(CPU_LCX); /* CSA list limit      (0xFE3C) */
-    __mfcr(CPU_BIV); /* interrupt vector base (0xFE20) */
 
     initLED();
 
@@ -50,8 +41,8 @@ void core2_main (void)
 
     StmMonitor_init();
 
+    /* Everything else runs in the STM monitor ISR */
     while (1)
     {
-
     }
 }
